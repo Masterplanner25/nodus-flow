@@ -13,14 +13,16 @@ Nodus (nodus-lang#483).
 
 ## Status
 
-v0.2.0 — renamed from `nodus-workflow` (published on PyPI as 0.1.0 under the old
-name). All GitHub repos aligned at github.com/Masterplanner25.
+v0.2.0 on PyPI as `nodus-flow` — renamed from `nodus-workflow`. The code was first
+published as `nodus-workflow` 0.1.0; `nodus-workflow` 0.2.0 is a deprecation alias
+that installs `nodus-flow` and re-exports it. All GitHub repos aligned at
+github.com/Masterplanner25.
 
 ## Install
 
 ```
 pip install nodus-flow
-pip install -e . --no-deps  # dev install
+pip install -e ".[dev]"  # dev install (adds pytest, pytest-asyncio)
 ```
 
 ## Ecosystem

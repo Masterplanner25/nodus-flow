@@ -3,9 +3,10 @@
 > **Status:** v0.2.0 — renamed from `nodus-workflow`. See [Naming](#naming).
 
 **A standalone asyncio DAG runner with WAIT/RESUME, priority scheduling and
-rehydration.** Define DAGs, execute them with priority-queued scheduling,
-suspend nodes on events, and rehydrate WAITING runs after a process restart.
-No required external dependencies — pure stdlib.
+rehydration.** Define a graph of nodes and edges, run it one node at a time
+through a priority-queued scheduler that your code drains, suspend a run on an
+event, and rehydrate WAITING runs after a process restart. No required external
+dependencies — pure stdlib.
 
 ## Naming
 
@@ -53,34 +54,37 @@ pip install nodus-flow
 
 | Component | Purpose |
 |---|---|
-| `FlowDefinition` | DAG: nodes, edges, default retry, timeout |
-| `FlowNode` | One node with handler_id, config, optional retry override |
-| `FlowEdge` | Directed edge with optional condition function |
-| `FlowRun` / `InMemoryRunStore` | Run state + thread-safe in-memory store |
-| `SchedulerEngine` | Priority queue (high/normal/low) + WAIT/RESUME |
-| `FlowExecutor` | Orchestrates start(), resume(), handler registration |
-| `FlowRehydrator` | Re-registers WAITING runs after process restart |
-| `WorkflowWaitSignal` | Raise inside a handler to suspend node execution |
+| `FlowDefinition` | The graph: `name`, `nodes`, `edges`, `max_retries` (default 3), `timeout_seconds`, `initial_node_id` |
+| `FlowNode` | One node: `id`, `handler_id`, `config` (dict), optional `max_retries` and `timeout_seconds` |
+| `FlowEdge` | Directed edge: `source_id`, `target_id`, optional `condition` (a state key; followed when `state.get(condition)` is truthy) |
+| `FlowRun` / `FlowStatus` | Run state; `FlowStatus` holds the status strings (`"running"`, `"waiting"`, ...) |
+| `FlowRunStore` / `InMemoryRunStore` | Store protocol (`save`, `get`, `list_waiting`, `delete`) and its thread-safe in-memory implementation, the only one shipped |
+| `SchedulerEngine` | Priority queue (high/normal/low) of callables + WAIT/RESUME registrations |
+| `FlowExecutor` | `register_handler()`, `start()`, `resume()`; each scheduled item runs one node |
+| `FlowRehydrator` | Re-registers WAITING runs from a store after a process restart |
+| `WorkflowWaitSignal` | Raise inside a handler to suspend the run |
 
 ---
 
 ## Quick start
 
 ```python
-import asyncio
 from nodus_flow import (
     FlowDefinition, FlowNode, FlowEdge, FlowExecutor,
     InMemoryRunStore, SchedulerEngine,
 )
 
-# Define handlers
-async def fetch_data(ctx):
-    return {"data": "fetched"}
+# A handler is an object with `async def execute(self, context) -> dict`.
+# The returned dict is merged into the run's state.
+class FetchData:
+    async def execute(self, ctx):
+        return {"data": "fetched"}
 
-async def process_data(ctx):
-    return {"processed": ctx["state"].get("data")}
+class ProcessData:
+    async def execute(self, ctx):
+        # The run's state is spread into the context, next to run_id, node_id, ...
+        return {"processed": ctx["data"].upper()}
 
-# Build the DAG
 flow = FlowDefinition(
     name="my-pipeline",
     nodes=[
@@ -88,20 +92,47 @@ flow = FlowDefinition(
         FlowNode(id="process", handler_id="process_data"),
     ],
     edges=[
-        FlowEdge(from_node="fetch", to_node="process"),
+        FlowEdge(source_id="fetch", target_id="process"),
     ],
 )
 
-# Execute
 store = InMemoryRunStore()
 scheduler = SchedulerEngine()
-executor = FlowExecutor(store=store, scheduler=scheduler)
-executor.register_handler("fetch_data",   fetch_data)
-executor.register_handler("process_data", process_data)
+executor = FlowExecutor(scheduler, run_store=store)
+executor.register_handler("fetch_data",   FetchData())
+executor.register_handler("process_data", ProcessData())
 
-run = await executor.start(flow, initial_state={})
-print(run.status)   # FlowStatus.COMPLETED
+run_id = executor.start(flow, initial_state={}, user_id="u1")  # schedules; runs nothing
+
+# Each scheduled item runs one node and schedules the next. Drain the queue
+# from synchronous code: each item runs its node on a fresh event loop.
+while (item := scheduler.pop()) is not None:
+    _, step = item
+    step()
+
+run = store.get(run_id)
+print(run.status, run.state)
 ```
+
+```text
+completed {'data': 'fetched', 'processed': 'FETCHED'}
+```
+
+How execution works, as the code stands:
+
+- **`start()` returns the run ID and runs nothing.** Your code pops items from the
+  scheduler and calls them. There is no built-in worker loop.
+- **Call a popped item from synchronous code.** It runs the node with
+  `asyncio.new_event_loop().run_until_complete(...)`, so called from inside a
+  running event loop it fails: the error is logged, and the run stays `running`.
+- **A handler must have an `execute` method.** A bare `async def` function is not
+  called as one; the executor calls `handler.execute(context)`.
+- **One path, not a fan-out.** After a node, the executor follows the *first*
+  edge whose condition holds. Other outgoing edges are not run.
+- **Failures retry by re-scheduling** the node, up to the node's `max_retries`
+  or else the flow's (default 3); the count is kept in `state["_retry_count"]`.
+- `timeout_seconds` (on `FlowDefinition` and `FlowNode`) is stored but not
+  enforced.
 
 ---
 
@@ -110,18 +141,49 @@ print(run.status)   # FlowStatus.COMPLETED
 ```python
 from nodus_flow import WorkflowWaitSignal
 
-async def approval_node(ctx):
-    raise WorkflowWaitSignal(
-        event_type="approval.granted",
-        correlation_key=ctx["run_id"],
-    )
+class AskApproval:
+    async def execute(self, ctx):
+        raise WorkflowWaitSignal("approval.granted", correlation_id=ctx["run_id"])
 
-# Later, when the event fires:
-await executor.resume(run_id, event_payload={"approver": "alice"})
+class Ship:
+    async def execute(self, ctx):
+        return {"shipped": True}
+
+approval_flow = FlowDefinition(
+    name="approval",
+    nodes=[FlowNode(id="ask", handler_id="ask"), FlowNode(id="ship", handler_id="ship")],
+    edges=[FlowEdge(source_id="ask", target_id="ship")],
+)
+executor.register_handler("ask", AskApproval())
+executor.register_handler("ship", Ship())
+
+def drain():
+    while (item := scheduler.pop()) is not None:
+        item[1]()
+
+run_id = executor.start(approval_flow, initial_state={}, user_id="u1")
+drain()
+run = store.get(run_id)
+print(run.status, run.waiting_for, run.current_node)
+
+# Later, when the event fires. With a correlation_id, pass the same one.
+scheduler.notify_event("approval.granted", correlation_id=run_id)
+drain()
+print(store.get(run_id).status, store.get(run_id).state)
 ```
 
-When a node raises `WorkflowWaitSignal`, the run transitions to `WAITING`
-and is parked in the scheduler until `notify_event` or `resume` is called.
+```text
+waiting approval.granted ship
+completed {'shipped': True}
+```
+
+When a handler raises `WorkflowWaitSignal(event_type, correlation_id=None)`, the
+run becomes `WAITING`, its `current_node` moves past the waiting node, and the
+executor registers it with the scheduler. `scheduler.notify_event(event_type,
+correlation_id)` fires the registered callback, which calls
+`executor.resume(run_id, definition)` and re-schedules the run. The event carries no
+payload into the run. A wait registered with a `correlation_id` is woken only by a
+`notify_event` that passes the same `correlation_id`.
 
 ---
 
@@ -129,20 +191,30 @@ and is parked in the scheduler until `notify_event` or `resume` is called.
 
 ```python
 from nodus_flow import SchedulerEngine
-from nodus_flow.run import FlowStatus
 
-scheduler = SchedulerEngine()
+sched = SchedulerEngine()
+ran = []
 
-# Schedule with priority
-scheduler.schedule(run_id, priority="high")      # high / normal / low
-scheduler.schedule(run_id, priority="normal")
+# schedule(run_id, handler, *, priority="normal"); priority is high / normal / low
+sched.schedule("run-a", lambda: ran.append("a"), priority="low")
+sched.schedule("run-b", lambda: ran.append("b"), priority="high")
 
-next_run_id = scheduler.pop()   # returns highest-priority pending run | None
+run_id, handler = sched.pop()   # highest priority first; None when empty
+print(run_id)
+handler()
 
-# WAIT/RESUME
-scheduler.wait_for_event(run_id, event_type="approval.granted", key="k")
-scheduler.notify_event(event_type="approval.granted", key="k")  # re-queues run
-scheduler.cancel_wait(run_id)
+# WAIT/RESUME: the callback runs synchronously inside notify_event
+sched.wait_for_event("run-c", "approval.granted", lambda: ran.append("c"))
+print(sched.notify_event("approval.granted"))   # number of callbacks fired
+print(sched.cancel_wait("run-c"))               # False: already woken
+print(ran)
+```
+
+```text
+run-b
+1
+False
+['b', 'c']
 ```
 
 ---
@@ -150,32 +222,70 @@ scheduler.cancel_wait(run_id)
 ## FlowRehydrator
 
 ```python
-from nodus_flow import FlowRehydrator, InMemoryRunStore
+from nodus_flow import FlowRehydrator
 
-store = InMemoryRunStore()
-rehydrator = FlowRehydrator(store=store, scheduler=scheduler)
+# A run parks on an event, and the process restarts: the store survives
+# (with a persistent FlowRunStore), the scheduler's registrations do not.
+parked_id = executor.start(approval_flow, initial_state={}, user_id="u1")
+drain()
 
-# On process startup — re-register all WAITING runs
-rehydrator.rehydrate()
+scheduler = SchedulerEngine()
+executor = FlowExecutor(scheduler, run_store=store)
+executor.register_handler("ask", AskApproval())
+executor.register_handler("ship", Ship())
+
+# On startup: re-register every WAITING run in the store.
+# resume_fn(run_id) is called when the run's event fires.
+rehydrator = FlowRehydrator(
+    store,
+    scheduler,
+    resume_fn=lambda rid: executor.resume(rid, approval_flow),
+)
+print(rehydrator.rehydrate())   # number of runs re-registered
+
+scheduler.notify_event("approval.granted")
+drain()
+print(store.get(parked_id).status)
 ```
+
+```text
+1
+completed
+```
+
+`InMemoryRunStore` does not survive a restart; rehydration needs a `FlowRunStore`
+of your own that does. None ships with this package. A rehydrated wait is
+re-registered under its event type only, without the `correlation_id` it was
+waiting with, which is why the plain `notify_event("approval.granted")` above wakes
+it.
 
 ---
 
 ## FlowStatus transitions
 
+What `FlowExecutor` writes:
+
 ```
-PENDING → RUNNING → WAITING → (event fires) → EXECUTING → COMPLETED
-                                                          ↘ FAILED
+start() ............................ RUNNING
+a node starts ...................... EXECUTING
+node done, next node scheduled ..... RUNNING
+node done, no next node ............ COMPLETED
+handler raised WorkflowWaitSignal .. WAITING  -> resume() -> EXECUTING
+handler raised, retries left ....... RUNNING  (node re-scheduled)
+handler raised, no retries left .... FAILED   (also: unknown node or handler_id)
 ```
+
+`PENDING` is a new `FlowRun`'s default; the executor never saves a run in it.
 
 ---
 
 ## Design
 
 - **No required dependencies.** Pure stdlib (`asyncio`, `threading`, `heapq`,
-  `dataclasses`, `datetime`, `uuid`).
-- **Protocol-based handlers.** Any async callable `(context: dict) → dict`
-  satisfies `NodeHandler`.
+  `dataclasses`, `datetime`, `uuid`). The `[persistence]` extra installs
+  `sqlalchemy`, but no module in `nodus_flow` uses it.
+- **Protocol-based handlers.** Any object with
+  `async def execute(self, context: dict) -> dict` satisfies `NodeHandler`.
 - **Thread-safe.** `SchedulerEngine` and `InMemoryRunStore` use `threading.Lock`.
 - **Separate from nodus-lang.** No nodus-lang import required — use it
   standalone or inside any Python application. See [Naming](#naming) for what
