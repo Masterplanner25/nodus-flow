@@ -9,3 +9,4 @@ build/
 *.pyc
 .coverage
 htmlcov/
+Session Handoff Summary.md
