@@ -4,7 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 0.1.x | Yes |
+| 0.2.x (`nodus-flow`) | Yes |
+| 0.1.x (`nodus-workflow`) | Yes |
 
 ## Reporting a vulnerability
 

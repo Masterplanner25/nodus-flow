@@ -53,47 +53,56 @@ Initial release.
 
 ### Added
 
-- **`WorkflowWaitSignal`** — raise inside a `NodeHandler` to suspend execution.
-  Fields: `event_type`, `correlation_key` (optional), `payload` (optional).
+*Corrected 2026-12-05 to match the code that shipped. The code is unchanged
+since this release (0.2.0 only renamed the modules); the entry as first written
+named fields, signatures and a storage option that the code does not have.*
 
-- **`NodeHandler`** — protocol: `async execute(context: dict) → dict`.
+- **`WorkflowWaitSignal(event_type, correlation_id=None)`** — raise inside a
+  handler's `execute()` to suspend the run.
 
-- **`FlowNode`** — one DAG node. Fields: `id`, `handler_id`, `config` (dict),
-  optional `retry_override` (`RetryPolicy`-like).
+- **`NodeHandler`** — protocol: an object with `async execute(context: dict) -> dict`.
 
-- **`FlowEdge`** — directed edge. Fields: `from_node`, `to_node`, optional
-  `condition` (callable that receives run state → bool).
+- **`FlowNode`** — one node. Fields: `id`, `handler_id`, `config` (dict),
+  optional `max_retries`, optional `timeout_seconds`.
 
-- **`FlowDefinition`** — complete DAG. Fields: `name`, `nodes`, `edges`,
-  optional `default_retry`, `timeout_seconds`.
+- **`FlowEdge`** — directed edge. Fields: `source_id`, `target_id`, optional
+  `condition` (a state key; the edge is followed when `state.get(condition)` is
+  truthy).
 
-- **`FlowStatus`** — enum: `PENDING`, `RUNNING`, `WAITING`, `EXECUTING`,
-  `COMPLETED`, `FAILED`.
+- **`FlowDefinition`** — the graph. Fields: `name`, `nodes`, `edges`,
+  `max_retries` (default 3), `timeout_seconds`, `initial_node_id`.
 
-- **`FlowRun`** — persistent run state. Fields: `id` (UUID), `flow_name`,
-  `status`, `state` (dict), `current_node`, `waiting_for`, `created_at`,
-  `updated_at`, `completed_at`. `is_terminal`.
+- **`FlowStatus`** — string constants: `PENDING`, `RUNNING`, `WAITING`,
+  `EXECUTING`, `COMPLETED`, `FAILED`, and `TERMINAL`.
 
-- **`FlowRunStore`** — protocol: `save`, `get`, `list_waiting`, `list_by_status`.
+- **`FlowRun`** — run state. Fields: `id` (UUID), `flow_name`, `user_id`,
+  `status`, `state` (dict), `current_node`, `waiting_for`, `trace_id`, `error`,
+  `created_at`, `updated_at`, `completed_at`. `transition()`, `is_terminal`.
+
+- **`FlowRunStore`** — protocol: `save`, `get`, `list_waiting`, `delete`.
 
 - **`InMemoryRunStore`** — thread-safe dict-backed `FlowRunStore`.
 
 - **`SchedulerEngine`** — priority-queue scheduler.
-  `schedule(run_id, priority)`, `pop()`, `wait_for_event(run_id, event_type,
-  key)`, `notify_event(event_type, key)`, `cancel_wait(run_id)`,
-  `mark_rehydration_complete()`. Thread-safe. Priority: `"high"` > `"normal"`
-  > `"low"`.
+  `schedule(run_id, handler, *, priority)`, `pop()`, `queue_depth()`,
+  `wait_for_event(run_id, event_type, callback, *, correlation_id)`,
+  `notify_event(event_type, correlation_id=None)`, `is_waiting()`,
+  `cancel_wait(run_id)`, `mark_rehydration_complete()`. Thread-safe. Priority:
+  `"high"` > `"normal"` > `"low"`.
 
-- **`FlowExecutor`** — orchestrates execution. `register_handler(id, fn)`,
-  `start(flow, initial_state)` → `FlowRun`, `resume(run_id, event_payload)`.
+- **`FlowExecutor(scheduler, *, run_store=None, handler_registry=None)`** —
+  `register_handler(id, handler)`, `start(definition, initial_state, user_id)`
+  -> run ID, `resume(run_id, definition)`.
 
-- **`FlowRehydrator`** — re-registers `WAITING` runs from the store into
-  the scheduler after process restart. `rehydrate()`.
+- **`FlowRehydrator(run_store, scheduler, resume_fn)`** — re-registers
+  `WAITING` runs from the store with the scheduler after a process restart.
+  `rehydrate()` returns the count.
 
 - **17 tests** in `tests/test_workflow.py`.
 
-- **No required dependencies** — pure stdlib. Optional `[persistence]` extra
-  adds `sqlalchemy>=2.0.0` for persistent run storage.
+- **No required dependencies** — pure stdlib. The optional `[persistence]`
+  extra installs `sqlalchemy>=2.0.0`, which no module uses; the only store
+  shipped is `InMemoryRunStore`.
 
 [0.2.0]: https://github.com/Masterplanner25/nodus-flow/releases/tag/v0.2.0
-[0.1.0]: https://github.com/Masterplanner25/nodus-flow/releases/tag/v0.1.0
+[0.1.0]: https://pypi.org/project/nodus-workflow/0.1.0/

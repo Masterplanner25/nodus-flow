@@ -58,8 +58,8 @@ CONTRIBUTING's invariants are the real constraints: `SchedulerEngine` and
 `NodeHandler.execute()`, no required dependencies.
 
 **The `[persistence]` extra installs `sqlalchemy` and nothing uses it.** No module in
-`nodus_flow` imports SQLAlchemy; the only store is `InMemoryRunStore`. The 0.1.0
-CHANGELOG entry describes it as "for persistent run storage". Do not document a SQL
+`nodus_flow` imports SQLAlchemy; the only store is `InMemoryRunStore`. The README and
+the 0.1.0 CHANGELOG entry now say so (corrected 2026-12-05). Do not document a SQL
 store that does not exist.
 
 ## Version: two packages
