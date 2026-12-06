@@ -85,9 +85,22 @@ class FlowExecutor:
     def _execute_run(self, run: FlowRun, definition: FlowDefinition) -> None:
         """Synchronous entry point called by the scheduler.
 
-        Always creates a fresh event loop so it never conflicts with
-        any existing loop (pytest-asyncio, application servers, etc.).
+        Call from synchronous code, or offload the callback from a running
+        event loop with ``asyncio.to_thread``.
         """
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass  # No running loop in this thread.
+        else:
+            run.error = (
+                "Cannot execute a scheduled flow callback inside a running "
+                "event loop; call it from synchronous code or use asyncio.to_thread."
+            )
+            run.transition(FlowStatus.FAILED)
+            self._run_store.save(run)
+            raise RuntimeError(run.error)
+
         loop = asyncio.new_event_loop()
         try:
             loop.run_until_complete(self._execute_run_async(run, definition))
