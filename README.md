@@ -122,9 +122,10 @@ How execution works, as the code stands:
 
 - **`start()` returns the run ID and runs nothing.** Your code pops items from the
   scheduler and calls them. There is no built-in worker loop.
-- **Call a popped item from synchronous code.** It runs the node with
-  `asyncio.new_event_loop().run_until_complete(...)`, so called from inside a
-  running event loop it fails: the error is logged, and the run stays `running`.
+- **Call a popped item from synchronous code.** It runs the node in its own
+  event loop. From an async worker, use `await asyncio.to_thread(step)` instead
+  of calling `step()` directly. A direct call inside a running loop raises
+  `RuntimeError` and records the run as `failed` before invoking the node.
 - **A handler must have an `execute` method.** A bare `async def` function is not
   called as one; the executor calls `handler.execute(context)`.
 - **One path, not a fan-out.** After a node, the executor follows the *first*
