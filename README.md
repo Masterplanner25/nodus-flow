@@ -360,8 +360,11 @@ its `nodus-flow` floor or its warning must change.
 ## Design
 
 - **No required dependencies.** Pure stdlib (`asyncio`, `threading`, `heapq`,
-  `dataclasses`, `datetime`, `uuid`). The `[persistence]` extra installs
-  `sqlalchemy`, but no module in `nodus_flow` uses it.
+  `dataclasses`, `datetime`, `uuid`). There is no SQL store: `InMemoryRunStore`
+  is the only one shipped, and any class satisfying `FlowRunStore` works. Through
+  0.2.0 a `[persistence]` extra installed `sqlalchemy` although nothing used it
+  (#10); asking pip for it now warns that the extra doesn't exist and installs the
+  package without it.
 - **Protocol-based handlers.** Any object with
   `async def execute(self, context: dict) -> dict` satisfies `NodeHandler`.
 - **Thread-safe.** `SchedulerEngine` and `InMemoryRunStore` use `threading.Lock`.

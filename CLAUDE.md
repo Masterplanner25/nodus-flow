@@ -72,10 +72,10 @@ CONTRIBUTING's invariants are the real constraints: `SchedulerEngine` and
 `InMemoryRunStore` stay thread-safe, `WorkflowWaitSignal` is raised only inside a
 `NodeHandler.execute()`, no required dependencies.
 
-**The `[persistence]` extra installs `sqlalchemy` and nothing uses it.** No module in
-`nodus_flow` imports SQLAlchemy; the only store is `InMemoryRunStore`. The README and
-the 0.1.0 CHANGELOG entry now say so (corrected 2026-12-05). Do not document a SQL
-store that does not exist.
+**There is no SQL store.** No module in `nodus_flow` imports SQLAlchemy; the only
+store is `InMemoryRunStore`. A `[persistence]` extra that installed `sqlalchemy` anyway
+was removed after 0.2.0 (#10), and `tests/test_extras.py` fails if an extra installs
+something nothing imports. Do not document a SQL store that does not exist.
 
 ## Version: two packages
 
