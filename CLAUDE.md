@@ -50,8 +50,23 @@ contains a `nodus_workflow` package, so `import nodus_flow` and `import nodus_wo
 both fail outside this directory. For a real install: `pip install -e ".[dev]"`. The
 shim has no tests.
 
-**There is no CI in this repo.** A local run is the only check. Ruff is not configured
-and not clean (unused imports, one `E702` in the tests).
+Ruff is not configured and not clean (unused imports, one `E702` in the tests); it is
+not a gate.
+
+**CI** (`.github/workflows/ci.yml`, since 2026-12-06) has one job, **`test`**, the
+required status check on `main` (branches up to date, applied to admins). It runs:
+- pytest on Python 3.11, 3.12 and 3.13, the versions the classifiers list;
+- builds **both** distributions, `nodus-flow` and the shim, into `dist/`, and runs
+  `twine check` on all four files;
+- `.github/wheel_smoke.py`, from `/tmp`, against both wheels installed in one venv
+  (nodus-flow first, so the shim's floor is met by this build). It checks:
+  - **nodus-flow:** `py.typed` and `LICENSE` ship, there are no runtime dependencies,
+    and the README quick start ends `completed` with the documented state;
+  - **the shim, its only check:** one `DeprecationWarning`, the re-exports, and
+    `from nodus_workflow.run import FlowStatus`.
+
+If the job is renamed, the protection rule has to change with it. There is no
+`dependents` job: nodus-sdk only checks that the module imports.
 
 CONTRIBUTING's invariants are the real constraints: `SchedulerEngine` and
 `InMemoryRunStore` stay thread-safe, `WorkflowWaitSignal` is raised only inside a
