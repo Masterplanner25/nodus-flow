@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from collections.abc import Mapping
 from typing import Any, Callable, Optional
 
@@ -130,6 +131,15 @@ class FlowExecutor:
             self._run_store.save(run)
             return False, None
 
+    def _fail_flow_timeout(self, run: FlowRun, definition: FlowDefinition, node_id: str) -> None:
+        run.error = (
+            f"flow {definition.name!r} exceeded its timeout of "
+            f"{definition.timeout_seconds}s (at node {node_id!r})"
+        )
+        logger.warning("[FlowExecutor] run=%s: %s", run.id, run.error)
+        run.transition(FlowStatus.FAILED)
+        self._run_store.save(run)
+
     async def _execute_run_async(self, run: FlowRun, definition: FlowDefinition) -> None:
         node_id = run.current_node
         if node_id is None:
@@ -151,6 +161,16 @@ class FlowExecutor:
             self._run_store.save(run)
             return
 
+        # The flow's wall-clock budget, from run.created_at, including time spent
+        # waiting for an event. Through 0.2.0 neither timeout was read (#6).
+        remaining: Optional[float] = None
+        if definition.timeout_seconds is not None:
+            elapsed = (datetime.now(timezone.utc) - run.created_at).total_seconds()
+            remaining = definition.timeout_seconds - elapsed
+            if remaining <= 0:
+                self._fail_flow_timeout(run, definition, node_id)
+                return
+
         run.transition(FlowStatus.EXECUTING)
         self._run_store.save(run)
 
@@ -167,8 +187,27 @@ class FlowExecutor:
         # Only the handler call is retried. Through 0.2.0 the state merge was in
         # this try too, so a handler returning None raised TypeError there and
         # was re-run as if it had failed, repeating its side effects (#9).
+        # A node gets the smaller of its own timeout and what is left of the
+        # flow's. Running out of the node's goes through the retry path;
+        # running out of the flow's fails the run, since a retry can't succeed.
+        node_limit = node.timeout_seconds
+        limit = node_limit
+        flow_bound = False
+        if remaining is not None and (limit is None or remaining < limit):
+            limit, flow_bound = remaining, True
         try:
-            result = await handler.execute(context)
+            if limit is None:
+                result = await handler.execute(context)
+            else:
+                try:
+                    result = await asyncio.wait_for(handler.execute(context), limit)
+                except asyncio.TimeoutError:
+                    if flow_bound:
+                        self._fail_flow_timeout(run, definition, node_id)
+                        return
+                    raise TimeoutError(
+                        f"node {node_id!r} timed out after {node_limit}s"
+                    ) from None
         except WorkflowWaitSignal as wait:
             # Advance past the waiting node so resume starts from the next one
             ok, next_node = self._next_node(run, definition, node_id)

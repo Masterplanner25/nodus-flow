@@ -151,8 +151,20 @@ How execution works, as the code stands:
   node's `max_retries` or else the flow's (default 3); the count is kept in
   `state["_retry_count"]`. Only the handler call is retried, never the
   executor's own bookkeeping.
-- `timeout_seconds` (on `FlowDefinition` and `FlowNode`) is stored but not
-  enforced.
+- **Timeouts are enforced:**
+  - **`FlowNode.timeout_seconds`** limits one call to the node's handler. Running
+    over raises `TimeoutError("node 'a' timed out after 5s")`, which goes through the
+    retry path above, like any handler exception.
+  - **`FlowDefinition.timeout_seconds`** is the run's wall-clock budget, counted from
+    `run.created_at` and **including time spent waiting for an event**. Before each
+    node, a used-up budget fails the run (`flow 'x' exceeded its timeout of 60s (at
+    node 'b')`). A node also gets no more than the time left, and running out of the
+    flow's time there fails the run without a retry.
+  - There is no background timer: a waiting run is checked only when it resumes.
+  - A handler that blocks without awaiting can't be interrupted. Timeouts cancel at
+    the handler's next `await`.
+
+  Through 0.2.0 neither field was read (#6).
 
 ---
 

@@ -11,10 +11,25 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 `FlowDefinition` with a node that has more than one unconditional outgoing edge raises
 `ValueError` when built, and a run with several enabled edges after a node fails
 instead of taking the first. Such flows never ran their other branches; they now say
-so. Under the README's Compatibility rules, a change to which nodes run makes the next
-release a minor (0.3.0).
+so. **`timeout_seconds` is now enforced** (#6): a flow that sets it on a node or the
+definition can now time out where it ran to completion before. Under the README's
+Compatibility rules, these changes to which nodes run make the next release a minor
+(0.3.0).
 
 ### Fixed
+
+- **#6: `timeout_seconds` was never enforced.** `FlowNode.timeout_seconds` and
+  `FlowDefinition.timeout_seconds` were stored and never read, so a handler ran as long
+  as it liked. Now:
+  - **Node:** the handler call is wrapped in `asyncio.wait_for`. Running over raises
+    `TimeoutError("node 'a' timed out after 5s")` into the normal retry path.
+  - **Flow:** a wall-clock budget from `run.created_at`, including time spent
+    waiting. It is checked before each node and also bounds the node's own timeout.
+    Running out fails the run with `flow 'x' exceeded its timeout of 60s (at node
+    'b')`, and is not retried.
+
+  A waiting run is checked only when it resumes, and a handler that never awaits
+  can't be interrupted.
 
 - **#4: only the first enabled outgoing edge ran; other branches were dropped.**
   `FlowDefinition.next_nodes()` returned every enabled successor, and the executor took
