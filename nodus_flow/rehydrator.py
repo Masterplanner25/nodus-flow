@@ -4,10 +4,26 @@ from __future__ import annotations
 import logging
 from typing import Callable, Optional
 
-from .run import FlowRunStore, FlowStatus
+from .run import FlowRun, FlowRunStore, FlowStatus
 from .scheduler import SchedulerEngine
 
 logger = logging.getLogger(__name__)
+
+
+def register_wait(scheduler: SchedulerEngine, run: FlowRun, on_event: Callable[[], None]) -> None:
+    """Register *run*'s wait on *scheduler* from the run's saved fields
+    (``waiting_for`` and ``waiting_correlation_id``).
+
+    The executor (when a handler raises ``WorkflowWaitSignal``) and
+    :class:`FlowRehydrator` (after a restart) both use this, so a rehydrated
+    wait matches exactly the events the original did (#7).
+    """
+    scheduler.wait_for_event(
+        run.id,
+        run.waiting_for,
+        on_event,
+        correlation_id=run.waiting_correlation_id,
+    )
 
 
 class FlowRehydrator:
@@ -54,14 +70,12 @@ class FlowRehydrator:
                 continue
             try:
                 rid = run.id
-                event_type = run.waiting_for
-                self._scheduler.wait_for_event(
-                    rid,
-                    event_type,
-                    lambda r=rid: self._resume_fn(r),
-                )
+                register_wait(self._scheduler, run, lambda r=rid: self._resume_fn(r))
                 rehydrated += 1
-                logger.debug("[FlowRehydrator] re-registered run=%s event=%s", rid, event_type)
+                logger.debug(
+                    "[FlowRehydrator] re-registered run=%s event=%s correlation_id=%s",
+                    rid, run.waiting_for, run.waiting_correlation_id,
+                )
             except Exception as exc:
                 logger.warning("[FlowRehydrator] failed to rehydrate run=%s: %s", run.id, exc)
 

@@ -9,6 +9,20 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **#7: rehydration dropped a wait's `correlation_id`.** `FlowRun` saved the event type
+  (`waiting_for`) but not the correlation ID, so `FlowRehydrator` re-registered the wait
+  under the bare type. After a restart, **any** event of that type resumed the run;
+  for example, order 2's approval shipped order 1. `FlowRun` now has a
+  `waiting_correlation_id` field (last, defaulting to `None`). The executor sets it when
+  a run waits and `resume()` clears it. The executor and the rehydrator now register a
+  wait through one function, `register_wait`, built from those saved fields.
+  - **A `FlowRunStore` of your own must persist the new field**, or its rehydrated
+    waits keep matching any event of the type.
+  - Runs that were already waiting before the upgrade have no saved correlation ID,
+    so they rehydrate as before.
+  - The README's rehydration example passes `correlation_id` to `notify_event` now:
+    it only worked without one because of this bug.
+
 - **#9: a handler returning `None` was re-run as a failure.** The state merge
   (`run.state.update(result)`) was inside the retried `try`, so `None` raised
   `TypeError` there. The handler, which had succeeded, ran again up to `max_retries`

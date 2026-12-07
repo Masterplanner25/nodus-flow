@@ -251,7 +251,7 @@ rehydrator = FlowRehydrator(
 )
 print(rehydrator.rehydrate())   # number of runs re-registered
 
-scheduler.notify_event("approval.granted")
+scheduler.notify_event("approval.granted", correlation_id=parked_id)
 drain()
 print(store.get(parked_id).status)
 ```
@@ -263,9 +263,12 @@ completed
 
 `InMemoryRunStore` does not survive a restart; rehydration needs a `FlowRunStore`
 of your own that does. None ships with this package. A rehydrated wait is
-re-registered under its event type only, without the `correlation_id` it was
-waiting with, which is why the plain `notify_event("approval.granted")` above wakes
-it.
+re-registered exactly as it was: under its event type **and** the `correlation_id`
+it was waiting with (saved on the run as `waiting_correlation_id`), so only the
+matching event resumes it. A store of your own must save that field along with the
+others, or rehydrated waits will match any event of the type. Through 0.2.0 the
+correlation ID wasn't saved: after a restart, any event of the type resumed the
+run, such as one order's approval resuming another order's run (#7).
 
 ---
 
