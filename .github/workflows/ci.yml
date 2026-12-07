@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  # `test` is the required status check on `main` (branch protection). Rename
+  # the job and the protection rule has to change with it, or every PR waits
+  # forever on a check that never reports.
+  #
+  # There is no `dependents` job. Nothing in the other Nodus repos runs this
+  # library: nodus-sdk's `workflow` extra installs it, but nodus-sdk only
+  # checks that the module imports.
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5  # actions/checkout v4.3.1
+
+      - name: Set up Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # actions/setup-python v5.6.0
+        with:
+          # Every version the classifiers in pyproject.toml claim. The last one
+          # listed becomes `python`: 3.11, the requires-python floor, which the
+          # build and wheel steps below use. One job on purpose: a matrix would
+          # rename the check to `test (3.11)` and so on.
+          python-version: |
+            3.13
+            3.12
+            3.11
+
+      - name: Pytest (3.11, 3.12, 3.13)
+        run: |
+          for v in 3.11 3.12 3.13; do
+            python$v -m pip install --quiet -e ".[dev]"
+            python$v -m pytest -q
+          done
+
+      # Two distributions come from this repo: nodus-flow, and the deprecated
+      # nodus-workflow alias in packaging/nodus-workflow-shim/. Both are
+      # released as built, so build and check both.
+      - name: Build and check both distributions
+        run: |
+          python -m pip install --quiet build twine
+          python -m build --outdir dist .
+          python -m build --outdir dist packaging/nodus-workflow-shim
+          python -m twine check dist/*
+
+      # nodus-flow first, so the shim's nodus-flow>=0.2.0 is met by this
+      # build rather than by PyPI.
+      - name: Installed wheel smoke test (nodus-flow and the alias)
+        run: |
+          python -m venv /tmp/wheel-venv
+          /tmp/wheel-venv/bin/python -m pip install --quiet dist/nodus_flow-*.whl
+          /tmp/wheel-venv/bin/python -m pip install --quiet --no-deps dist/nodus_workflow-*.whl
+          cd /tmp
+          /tmp/wheel-venv/bin/python "$GITHUB_WORKSPACE/.github/wheel_smoke.py"

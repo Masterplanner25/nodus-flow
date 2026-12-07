@@ -279,6 +279,36 @@ handler raised, no retries left .... FAILED   (also: unknown node or handler_id)
 
 ---
 
+## Compatibility
+
+What code depends on:
+- **The public names**: `FlowDefinition`, `FlowNode`, `FlowEdge`, `FlowRun`,
+  `FlowStatus`, `FlowExecutor`, `SchedulerEngine`, `FlowRehydrator`,
+  `InMemoryRunStore`, the handler protocol (`async def execute(self, context) ->
+  dict`) and their constructor keywords. The deprecated `nodus_workflow` alias
+  re-exports all of them, and its submodules (`nodus_workflow.run`, ...).
+- **Execution semantics**: which nodes run after which, how a returned dict
+  merges into the run's state, retries, and WAIT/RESUME.
+- **`FlowStatus` values and stored run state**, which a run store persists and a
+  rehydrated run is read back from.
+
+**What counts as breaking:**
+
+| Change | Effect on existing code | Kind |
+|---|---|---|
+| A public name, keyword or `FlowStatus` value removed or renamed | Imports, constructors or stored runs break | Breaking |
+| A submodule the alias re-exports removed | `from nodus_workflow.<sub> import ...` breaks | Breaking |
+| Which nodes run, or what a handler's return does to state | Runs take a different path or end differently | Breaking (behaviour) |
+| What a waiting run needs to resume | Stored waits resume differently | Breaking (behaviour) |
+| A new optional keyword, field or name | None | Compatible |
+
+Before 1.0, a compatible change takes a patch release and a breaking change a
+minor release (0.x → 0.x+1). A breaking change's CHANGELOG entry opens by saying
+what breaks. The alias (`packaging/nodus-workflow-shim/`) gets a release only if
+its `nodus-flow` floor or its warning must change.
+
+---
+
 ## Design
 
 - **No required dependencies.** Pure stdlib (`asyncio`, `threading`, `heapq`,

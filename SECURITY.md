@@ -2,10 +2,12 @@
 
 ## Supported versions
 
+Fixes go into a new release of the latest minor version. They are not backported.
+
 | Version | Supported |
 |---|---|
 | 0.2.x (`nodus-flow`) | Yes |
-| 0.1.x (`nodus-workflow`) | Yes |
+| 0.1.x (`nodus-workflow`, the old name) | No: fixes go to `nodus-flow`; `pip install nodus-workflow` now installs it |
 
 ## Reporting a vulnerability
 
