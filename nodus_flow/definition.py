@@ -75,6 +75,12 @@ class FlowDefinition:
     max_retries:      Default retry count for all nodes.
     timeout_seconds:  Maximum wall-clock time for the entire flow.
     initial_node_id:  Node to execute first (defaults to first in list).
+
+    A run follows **one path**: after a node, exactly one outgoing edge may be
+    enabled. So a node may have at most one unconditional outgoing edge
+    (checked here, raising ``ValueError``), and if several edges are enabled
+    at run time the run fails (see :meth:`next_node`). Through 0.2.0 the
+    executor silently followed the first and dropped the rest (#4).
     """
 
     name: str
@@ -83,6 +89,19 @@ class FlowDefinition:
     max_retries: int = 3
     timeout_seconds: Optional[int] = None
     initial_node_id: Optional[str] = None
+
+    def __post_init__(self) -> None:
+        unconditional: dict[str, list[str]] = {}
+        for edge in self.edges:
+            if edge.condition is None:
+                unconditional.setdefault(edge.source_id, []).append(edge.target_id)
+        for source, targets in unconditional.items():
+            if len(targets) > 1:
+                raise ValueError(
+                    f"node {source!r} has {len(targets)} unconditional outgoing edges "
+                    f"({', '.join(targets)}); nodus-flow runs one path per run: give "
+                    f"all but one a condition"
+                )
 
     def get_node(self, node_id: str) -> Optional[FlowNode]:
         for n in self.nodes:
@@ -98,6 +117,21 @@ class FlowDefinition:
                 if edge.condition is None or state.get(edge.condition):
                     result.append(edge.target_id)
         return result
+
+    def next_node(self, node_id: str, state: dict[str, Any]) -> Optional[str]:
+        """Return the one node to run after *node_id*, or None at the end.
+
+        Raises:
+            ValueError: when more than one outgoing edge is enabled. A run
+                follows one path, so this is an error, not a choice.
+        """
+        targets = self.next_nodes(node_id, state)
+        if len(targets) > 1:
+            raise ValueError(
+                f"node {node_id!r}: {len(targets)} outgoing edges are enabled "
+                f"({', '.join(targets)}); exactly one may be"
+            )
+        return targets[0] if targets else None
 
     @property
     def start_node_id(self) -> Optional[str]:
