@@ -41,6 +41,11 @@ class FlowRun:
     created_at:   UTC creation timestamp.
     updated_at:   UTC last-update timestamp.
     completed_at: UTC completion timestamp.
+    waiting_correlation_id: Correlation ID of the event this run is suspended on
+                  (when WAITING), or None for any event of ``waiting_for``'s
+                  type. Saved so a rehydrated wait matches the same events as
+                  the original; through 0.2.0 it wasn't, and after a restart any
+                  event of that type resumed the run (#7).
     """
 
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
@@ -55,6 +60,7 @@ class FlowRun:
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     completed_at: Optional[datetime] = None
+    waiting_correlation_id: Optional[str] = None
 
     def transition(self, new_status: str) -> None:
         self.status = new_status

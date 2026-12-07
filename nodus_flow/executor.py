@@ -8,6 +8,7 @@ from typing import Any, Callable, Optional
 
 from .definition import FlowDefinition, NodeHandler
 from .run import FlowRun, FlowRunStore, FlowStatus, InMemoryRunStore
+from .rehydrator import register_wait
 from .scheduler import SchedulerEngine
 from .signals import WorkflowWaitSignal
 
@@ -76,6 +77,7 @@ class FlowExecutor:
             logger.debug("[FlowExecutor] resume: run_id=%s not in WAITING (status=%s)", run_id, run.status)
             return
         run.waiting_for = None
+        run.waiting_correlation_id = None
         run.transition(FlowStatus.EXECUTING)
         self._run_store.save(run)
         self._scheduler.schedule(
@@ -154,14 +156,10 @@ class FlowExecutor:
             next_nodes = definition.next_nodes(node_id, run.state)
             run.current_node = next_nodes[0] if next_nodes else None
             run.waiting_for = wait.event_type
+            run.waiting_correlation_id = wait.correlation_id
             run.transition(FlowStatus.WAITING)
             self._run_store.save(run)
-            self._scheduler.wait_for_event(
-                run.id,
-                wait.event_type,
-                lambda: self.resume(run.id, definition),
-                correlation_id=wait.correlation_id,
-            )
+            register_wait(self._scheduler, run, lambda: self.resume(run.id, definition))
             return
         except Exception as exc:
             logger.warning("[FlowExecutor] node=%s failed: %s", node_id, exc)
