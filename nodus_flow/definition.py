@@ -36,7 +36,8 @@ class FlowNode:
     handler_id:      Key used to look up the handler in a registry.
     config:          Static node configuration passed to the handler.
     max_retries:     Node-level retry override (None = use flow default).
-    timeout_seconds: Node-level timeout (None = no timeout).
+    timeout_seconds: Seconds one call to the handler may take (None = no limit).
+                     Over it, ``TimeoutError`` goes through the retry path.
     """
 
     id: str
@@ -73,7 +74,9 @@ class FlowDefinition:
     nodes:            All nodes in the DAG.
     edges:            All directed edges.
     max_retries:      Default retry count for all nodes.
-    timeout_seconds:  Maximum wall-clock time for the entire flow.
+    timeout_seconds:  Maximum wall-clock time for the entire run, from
+                      ``run.created_at``, including time spent waiting.
+                      Exceeding it fails the run, without a retry.
     initial_node_id:  Node to execute first (defaults to first in list).
 
     A run follows **one path**: after a node, exactly one outgoing edge may be
