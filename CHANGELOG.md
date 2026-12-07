@@ -9,6 +9,22 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **#9: a handler returning `None` was re-run as a failure.** The state merge
+  (`run.state.update(result)`) was inside the retried `try`, so `None` raised
+  `TypeError` there. The handler, which had succeeded, ran again up to `max_retries`
+  (4 times by default), repeating its side effects. The run then failed with
+  `'NoneType' object is not iterable`, an error that named neither the node nor the
+  cause. Now only `handler.execute()` is retried:
+  - `None` means no state change, and the run continues;
+  - a mapping is merged as before;
+  - anything else fails the node once, with no retry, and the error
+    `Handler '<id>' for node '<node>' returned <type>; execute() must return a dict
+    or None`.
+
+  A handler that returned a list of key/value pairs used to work by accident, since
+  `dict.update` accepts one; it now fails. The protocol always specified a dict, and
+  `NodeHandler.execute` is now typed `-> Optional[dict]`.
+
 - **#5: a scheduled step called from inside a running event loop stranded the run.**
   The step ran its node with `asyncio.new_event_loop().run_until_complete(...)`, which
   can't run inside another loop; the error was only logged, the run stayed `running`
