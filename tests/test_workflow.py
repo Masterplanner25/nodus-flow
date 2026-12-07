@@ -177,6 +177,46 @@ def test_executor_simple_flow():
     assert run.state.get("result") == "echo"
 
 
+def test_executor_reports_failed_run_if_called_from_running_loop(recwarn):
+    store = InMemoryRunStore()
+    scheduler = SchedulerEngine()
+    executor = FlowExecutor(scheduler, run_store=store)
+    executor.register_handler("echo", _EchoHandler())
+    run_id = executor.start(_simple_flow("echo"), {}, "u1")
+
+    async def invoke():
+        _, step = scheduler.pop()
+        with pytest.raises(RuntimeError, match="running event loop") as error:
+            step()
+        return str(error.value)
+
+    message = asyncio.run(invoke())
+    run = store.get(run_id)
+    assert run.status == FlowStatus.FAILED
+    assert run.error == message
+    assert run.completed_at is not None
+    assert run.state == {}
+    assert scheduler.queue_depth() == 0
+    assert not [w for w in recwarn if "was never awaited" in str(w.message)]
+
+
+def test_executor_can_be_called_from_async_worker_in_thread():
+    store = InMemoryRunStore()
+    scheduler = SchedulerEngine()
+    executor = FlowExecutor(scheduler, run_store=store)
+    executor.register_handler("echo", _EchoHandler())
+    run_id = executor.start(_simple_flow("echo"), {}, "u1")
+
+    async def invoke():
+        _, step = scheduler.pop()
+        await asyncio.to_thread(step)
+
+    asyncio.run(invoke())
+    run = store.get(run_id)
+    assert run.status == FlowStatus.COMPLETED
+    assert run.state["result"] == "echo"
+
+
 def test_executor_two_node_flow():
     store = InMemoryRunStore()
     scheduler = SchedulerEngine()
