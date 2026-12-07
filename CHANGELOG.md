@@ -7,6 +7,17 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **#5: a scheduled step called from inside a running event loop stranded the run.**
+  The step ran its node with `asyncio.new_event_loop().run_until_complete(...)`, which
+  can't run inside another loop; the error was only logged, the run stayed `running`
+  with nothing scheduled, and the coroutine was never awaited. Now the step checks for
+  a running loop first: it marks the run `failed` with an error naming the fix, and
+  raises `RuntimeError` to the caller, before creating the coroutine. From an async
+  worker, run it with `await asyncio.to_thread(step)`, as the README now shows. Calling
+  it from synchronous code is unchanged. Contributed by @PandaHUN777 (#11).
+
 ### Added
 
 - **`py.typed`.** The package already had type hints, but without this marker mypy
