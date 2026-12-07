@@ -68,8 +68,17 @@ class FlowExecutor:
         )
         return run.id
 
-    def resume(self, run_id: str, definition: FlowDefinition) -> None:
-        """Re-enqueue a waiting run after its event fires."""
+    def resume(
+        self,
+        run_id: str,
+        definition: FlowDefinition,
+        payload: Optional[Mapping[str, Any]] = None,
+    ) -> None:
+        """Re-enqueue a waiting run after its event fires.
+
+        *payload*, the event's data, is merged into the run's state before the
+        next node runs (#8).
+        """
         run = self._run_store.get(run_id)
         if run is None:
             logger.warning("[FlowExecutor] resume: run_id=%s not found", run_id)
@@ -77,6 +86,8 @@ class FlowExecutor:
         if run.status != FlowStatus.WAITING:
             logger.debug("[FlowExecutor] resume: run_id=%s not in WAITING (status=%s)", run_id, run.status)
             return
+        if payload:
+            run.state.update(payload)
         run.waiting_for = None
         run.waiting_correlation_id = None
         run.transition(FlowStatus.EXECUTING)
@@ -218,7 +229,10 @@ class FlowExecutor:
             run.waiting_correlation_id = wait.correlation_id
             run.transition(FlowStatus.WAITING)
             self._run_store.save(run)
-            register_wait(self._scheduler, run, lambda: self.resume(run.id, definition))
+            register_wait(
+                self._scheduler, run,
+                lambda payload=None: self.resume(run.id, definition, payload),
+            )
             return
         except Exception as exc:
             logger.warning("[FlowExecutor] node=%s failed: %s", node_id, exc)
