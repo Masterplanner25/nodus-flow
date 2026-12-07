@@ -1,6 +1,6 @@
 # nodus-flow
 
-> **Status:** v0.2.0 — renamed from `nodus-workflow`. See [Naming](#naming).
+> **Status:** v0.3.0. Renamed from `nodus-workflow` at v0.2.0. See [Naming](#naming).
 
 **A standalone asyncio DAG runner with WAIT/RESUME, priority scheduling and
 rehydration.** Define a graph of nodes and edges, run it one node at a time

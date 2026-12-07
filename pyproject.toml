@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nodus-flow"
-version = "0.2.0"
+version = "0.3.0"
 description = "Standalone asyncio DAG runner with WAIT/RESUME and rehydration. Not the engine behind the Nodus `workflow` keyword."
 authors = [{ name = "Shawn Knight" }]
 license = "MIT"
