@@ -112,6 +112,24 @@ class FlowExecutor:
         finally:
             loop.close()
 
+    def _next_node(
+        self, run: FlowRun, definition: FlowDefinition, node_id: str
+    ) -> tuple[bool, Optional[str]]:
+        """The successor of *node_id*, for both the normal and the WAIT path.
+
+        Returns ``(True, next_id_or_None)``, or ``(False, None)`` after failing
+        and saving *run* when more than one edge is enabled: a run follows one
+        path, and through 0.2.0 the extra branches were silently dropped (#4).
+        """
+        try:
+            return True, definition.next_node(node_id, run.state)
+        except ValueError as exc:
+            run.error = str(exc)
+            logger.warning("[FlowExecutor] run=%s: %s", run.id, exc)
+            run.transition(FlowStatus.FAILED)
+            self._run_store.save(run)
+            return False, None
+
     async def _execute_run_async(self, run: FlowRun, definition: FlowDefinition) -> None:
         node_id = run.current_node
         if node_id is None:
@@ -153,8 +171,10 @@ class FlowExecutor:
             result = await handler.execute(context)
         except WorkflowWaitSignal as wait:
             # Advance past the waiting node so resume starts from the next one
-            next_nodes = definition.next_nodes(node_id, run.state)
-            run.current_node = next_nodes[0] if next_nodes else None
+            ok, next_node = self._next_node(run, definition, node_id)
+            if not ok:
+                return
+            run.current_node = next_node
             run.waiting_for = wait.event_type
             run.waiting_correlation_id = wait.correlation_id
             run.transition(FlowStatus.WAITING)
@@ -199,9 +219,11 @@ class FlowExecutor:
 
         # Advance to next node
         run.state.pop("_retry_count", None)
-        next_nodes = definition.next_nodes(node_id, run.state)
-        if next_nodes:
-            run.current_node = next_nodes[0]
+        ok, next_node = self._next_node(run, definition, node_id)
+        if not ok:
+            return
+        if next_node is not None:
+            run.current_node = next_node
             run.transition(FlowStatus.RUNNING)
             self._run_store.save(run)
             self._scheduler.schedule(

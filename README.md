@@ -133,8 +133,20 @@ How execution works, as the code stands:
   the type, and is not retried. Through 0.2.0 a `None` return was retried as a
   failure, so the handler ran 4 times and the run failed with `'NoneType' object
   is not iterable` (#9).
-- **One path, not a fan-out.** After a node, the executor follows the *first*
-  edge whose condition holds. Other outgoing edges are not run.
+- **One path, not a fan-out, and a branch is never silently dropped.** After a
+  node, exactly one outgoing edge may be enabled (no condition, or a condition key
+  that is truthy in the run's state):
+  - a node with **more than one unconditional** outgoing edge is refused when the
+    `FlowDefinition` is built (`ValueError`);
+  - if **several edges are enabled** at run time, the run fails with an error
+    naming the node and the targets. This includes an unconditional edge next to a
+    conditional one whose condition holds, so give a "default" branch its own
+    condition;
+  - **no enabled edge** ends the run (`completed`).
+
+  The same rule applies when a node waits. Through 0.2.0 the executor followed the
+  first enabled edge and dropped the rest, and the run still reported `completed`
+  (#4).
 - **An exception from a handler retries** by re-scheduling the node, up to the
   node's `max_retries` or else the flow's (default 3); the count is kept in
   `state["_retry_count"]`. Only the handler call is retried, never the

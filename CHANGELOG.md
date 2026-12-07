@@ -7,7 +7,26 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+**A definition or run that dropped branches now fails instead** (#4). A
+`FlowDefinition` with a node that has more than one unconditional outgoing edge raises
+`ValueError` when built, and a run with several enabled edges after a node fails
+instead of taking the first. Such flows never ran their other branches; they now say
+so. Under the README's Compatibility rules, a change to which nodes run makes the next
+release a minor (0.3.0).
+
 ### Fixed
+
+- **#4: only the first enabled outgoing edge ran; other branches were dropped.**
+  `FlowDefinition.next_nodes()` returned every enabled successor, and the executor took
+  `[0]` in two places (the normal and the WAIT path), so a fan-out ran one branch and
+  reported `completed`. A run follows one path, and now never drops a branch:
+  - `FlowDefinition` refuses a node with more than one unconditional outgoing edge;
+  - the new `FlowDefinition.next_node()` returns the single successor or raises when
+    several edges are enabled;
+  - both executor paths go through one helper, which fails the run with
+    `node 'a': 2 outgoing edges are enabled (b, c); exactly one may be`.
+
+  Real fan-out (parallel branches with joins) is not supported.
 
 - **#7: rehydration dropped a wait's `correlation_id`.** `FlowRun` saved the event type
   (`waiting_for`) but not the correlation ID, so `FlowRehydrator` re-registered the wait
