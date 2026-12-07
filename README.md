@@ -128,10 +128,17 @@ How execution works, as the code stands:
   `RuntimeError` and records the run as `failed` before invoking the node.
 - **A handler must have an `execute` method.** A bare `async def` function is not
   called as one; the executor calls `handler.execute(context)`.
+- **What a handler returns:** a dict is merged into the run's state; `None` means
+  no change. Anything else fails the node once, with an error naming the node and
+  the type, and is not retried. Through 0.2.0 a `None` return was retried as a
+  failure, so the handler ran 4 times and the run failed with `'NoneType' object
+  is not iterable` (#9).
 - **One path, not a fan-out.** After a node, the executor follows the *first*
   edge whose condition holds. Other outgoing edges are not run.
-- **Failures retry by re-scheduling** the node, up to the node's `max_retries`
-  or else the flow's (default 3); the count is kept in `state["_retry_count"]`.
+- **An exception from a handler retries** by re-scheduling the node, up to the
+  node's `max_retries` or else the flow's (default 3); the count is kept in
+  `state["_retry_count"]`. Only the handler call is retried, never the
+  executor's own bookkeeping.
 - `timeout_seconds` (on `FlowDefinition` and `FlowNode`) is stored but not
   enforced.
 

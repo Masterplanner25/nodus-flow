@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from typing import Any, Callable, Optional
 
 from .definition import FlowDefinition, NodeHandler
@@ -143,9 +144,11 @@ class FlowExecutor:
             **run.state,
         }
 
+        # Only the handler call is retried. Through 0.2.0 the state merge was in
+        # this try too, so a handler returning None raised TypeError there and
+        # was re-run as if it had failed, repeating its side effects (#9).
         try:
             result = await handler.execute(context)
-            run.state.update(result)
         except WorkflowWaitSignal as wait:
             # Advance past the waiting node so resume starts from the next one
             next_nodes = definition.next_nodes(node_id, run.state)
@@ -177,6 +180,23 @@ class FlowExecutor:
                 run.error = str(exc)
                 run.transition(FlowStatus.FAILED)
                 self._run_store.save(run)
+            return
+
+        # The handler succeeded. None means "no state change"; a mapping is
+        # merged; anything else breaks the NodeHandler contract and fails the
+        # node once, without a retry: re-running wouldn't change the type.
+        if result is None:
+            pass
+        elif isinstance(result, Mapping):
+            run.state.update(result)
+        else:
+            run.error = (
+                f"Handler {node.handler_id!r} for node {node_id!r} returned "
+                f"{type(result).__name__}; execute() must return a dict or None"
+            )
+            logger.warning("[FlowExecutor] %s", run.error)
+            run.transition(FlowStatus.FAILED)
+            self._run_store.save(run)
             return
 
         # Advance to next node

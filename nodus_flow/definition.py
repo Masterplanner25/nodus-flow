@@ -17,10 +17,13 @@ class NodeHandler(Protocol):
     """A callable that executes one node in a flow.
 
     The handler receives the current flow context (state dict) and returns
-    an updated state dict.  To suspend execution, raise ``WorkflowWaitSignal``.
+    a dict that is merged into the run's state, or ``None`` for no change.
+    Any other return value fails the node, once, without a retry. To suspend
+    execution, raise ``WorkflowWaitSignal``. An exception is retried up to
+    ``max_retries``.
     """
 
-    async def execute(self, context: dict[str, Any]) -> dict[str, Any]: ...
+    async def execute(self, context: dict[str, Any]) -> Optional[dict[str, Any]]: ...
 
 
 @dataclass
