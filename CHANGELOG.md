@@ -84,6 +84,22 @@ Compatibility rules, these changes to which nodes run make the next release a mi
 
 ### Added
 
+- **#8: the event that resumes a run can carry a payload.** Before, nothing passed
+  data from the event to the run: `notify_event` took none, `resume()` took none, and
+  the rehydrator called `resume_fn(run_id)`, so a run could learn *that* an approval
+  fired but not who approved it. Now:
+  - `SchedulerEngine.notify_event(event_type, correlation_id=None, *, payload=None)`
+    takes a mapping and passes it to each callback that takes an argument. It raises
+    `TypeError` for a non-mapping, before any waiter is removed;
+  - `FlowExecutor.resume(run_id, definition, payload=None)` merges it into
+    `run.state` before the next node runs;
+  - `FlowRehydrator` passes it to `resume_fn` as the keyword `payload`, when
+    `resume_fn` has one.
+
+  Existing callbacks keep working: a `wait_for_event` callback that takes no argument,
+  or a `resume_fn` that takes only the run ID, is called as before, with a warning
+  when a payload had to be dropped.
+
 - **`py.typed`.** The package already had type hints, but without this marker mypy
   and other type checkers ignored them in an installed copy.
 - **PyPI metadata.** Adds classifiers (Python 3.11–3.13, `Framework :: AsyncIO`,

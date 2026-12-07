@@ -199,23 +199,32 @@ run = store.get(run_id)
 print(run.status, run.waiting_for, run.current_node)
 
 # Later, when the event fires. With a correlation_id, pass the same one.
-scheduler.notify_event("approval.granted", correlation_id=run_id)
+# The payload is merged into the run's state before the next node runs.
+scheduler.notify_event("approval.granted", correlation_id=run_id,
+                       payload={"approver": "alice"})
 drain()
 print(store.get(run_id).status, store.get(run_id).state)
 ```
 
 ```text
 waiting approval.granted ship
-completed {'shipped': True}
+completed {'approver': 'alice', 'shipped': True}
 ```
 
 When a handler raises `WorkflowWaitSignal(event_type, correlation_id=None)`, the
 run becomes `WAITING`, its `current_node` moves past the waiting node, and the
 executor registers it with the scheduler. `scheduler.notify_event(event_type,
 correlation_id)` fires the registered callback, which calls
-`executor.resume(run_id, definition)` and re-schedules the run. The event carries no
-payload into the run. A wait registered with a `correlation_id` is woken only by a
-`notify_event` that passes the same `correlation_id`.
+`executor.resume(run_id, definition, payload)` and re-schedules the run. A wait
+registered with a `correlation_id` is woken only by a `notify_event` that passes the
+same `correlation_id`.
+
+**The event can carry data:** `notify_event(..., payload={...})` takes a mapping,
+and `resume()` merges it into the run's state, so the next node sees it in its
+context. A payload that isn't a mapping raises `TypeError` before any run is woken.
+Callbacks you register yourself with `scheduler.wait_for_event` receive the payload
+if they take one argument; a callback that takes none is still called, and a warning
+says the payload was dropped. Through 0.2.0 an event could carry no data (#8).
 
 ---
 
@@ -271,7 +280,7 @@ executor.register_handler("ship", Ship())
 rehydrator = FlowRehydrator(
     store,
     scheduler,
-    resume_fn=lambda rid: executor.resume(rid, approval_flow),
+    resume_fn=lambda rid, payload=None: executor.resume(rid, approval_flow, payload),
 )
 print(rehydrator.rehydrate())   # number of runs re-registered
 
@@ -284,6 +293,10 @@ print(store.get(parked_id).status)
 1
 completed
 ```
+
+`resume_fn` receives the event's payload as the keyword `payload` when it has a
+parameter of that name (or `**kwargs`). A `resume_fn` that takes only the run ID
+still works, but a payload sent to its run is dropped with a warning.
 
 `InMemoryRunStore` does not survive a restart; rehydration needs a `FlowRunStore`
 of your own that does. None ships with this package. A rehydrated wait is

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import heapq
+import inspect
 import logging
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Optional
@@ -19,6 +21,25 @@ class _QueueItem:
     sequence: int
     run_id: str = field(compare=False)
     handler: Callable[[], None] = field(compare=False)
+
+
+def positional_capacity(fn: Callable[..., Any]) -> float:
+    """How many positional arguments *fn* accepts (``inf`` with ``*args``).
+
+    Used to pass an event payload only to callbacks written to take one, so
+    callbacks registered before payloads existed (#8) keep working.
+    """
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return 0
+    count = 0
+    for p in params:
+        if p.kind is inspect.Parameter.VAR_POSITIONAL:
+            return float("inf")
+        if p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD):
+            count += 1
+    return count
 
 
 class SchedulerEngine:
@@ -80,23 +101,41 @@ class SchedulerEngine:
 
         When ``notify_event(event_type)`` is called, *callback* is invoked
         synchronously (in the caller's thread) so it can re-schedule the run.
+        A callback that takes one argument receives the event's payload (a
+        mapping or None); one that takes none is called without it.
         """
         key = f"{event_type}:{correlation_id}" if correlation_id else event_type
+        takes_payload = positional_capacity(callback) >= 1
         with self._waiting_lock:
             if key not in self._waiting:
                 self._waiting[key] = {}
-            self._waiting[key][run_id] = callback
+            self._waiting[key][run_id] = (callback, takes_payload)
         logger.debug("[SchedulerEngine] run=%s waiting for event=%s", run_id, event_type)
 
     def notify_event(
         self,
         event_type: str,
         correlation_id: Optional[str] = None,
+        *,
+        payload: Optional[Mapping[str, Any]] = None,
     ) -> int:
         """Wake all runs registered for *event_type*.
 
+        *payload*, a mapping, is passed to each callback that takes an
+        argument; the executor merges it into the run's state before the run
+        continues. A callback that takes no argument is called without it and
+        a warning is logged. Through 0.2.0 an event could carry no data (#8).
+
         Returns the number of callbacks fired locally.
+
+        Raises:
+            TypeError: *payload* is not a mapping or None. Checked before any
+                waiter is removed, so no run is woken without it.
         """
+        if payload is not None and not isinstance(payload, Mapping):
+            raise TypeError(
+                f"payload must be a mapping or None, not {type(payload).__name__}"
+            )
         keys_to_try = [event_type]
         if correlation_id:
             keys_to_try.append(f"{event_type}:{correlation_id}")
@@ -105,9 +144,17 @@ class SchedulerEngine:
         for key in keys_to_try:
             with self._waiting_lock:
                 waiters = dict(self._waiting.pop(key, {}))
-            for run_id, callback in waiters.items():
+            for run_id, (callback, takes_payload) in waiters.items():
                 try:
-                    callback()
+                    if takes_payload:
+                        callback(payload)
+                    else:
+                        if payload is not None:
+                            logger.warning(
+                                "[SchedulerEngine] callback for run=%s takes no payload; "
+                                "event %s's payload was dropped", run_id, event_type,
+                            )
+                        callback()
                     fired += 1
                 except Exception as exc:
                     logger.warning("[SchedulerEngine] callback for run=%s failed: %s", run_id, exc)

@@ -1,6 +1,7 @@
 """FlowRehydrator — re-register waiting runs after process restart."""
 from __future__ import annotations
 
+import inspect
 import logging
 from typing import Callable, Optional
 
@@ -10,7 +11,9 @@ from .scheduler import SchedulerEngine
 logger = logging.getLogger(__name__)
 
 
-def register_wait(scheduler: SchedulerEngine, run: FlowRun, on_event: Callable[[], None]) -> None:
+def register_wait(
+    scheduler: SchedulerEngine, run: FlowRun, on_event: Callable[..., None]
+) -> None:
     """Register *run*'s wait on *scheduler* from the run's saved fields
     (``waiting_for`` and ``waiting_correlation_id``).
 
@@ -26,6 +29,18 @@ def register_wait(scheduler: SchedulerEngine, run: FlowRun, on_event: Callable[[
     )
 
 
+def _takes_payload_keyword(fn: Callable[..., None]) -> bool:
+    try:
+        params = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        p.kind is inspect.Parameter.VAR_KEYWORD
+        or (p.name == "payload" and p.kind is not inspect.Parameter.POSITIONAL_ONLY)
+        for p in params
+    )
+
+
 class FlowRehydrator:
     """Re-register WAITING flows with the scheduler after a restart.
 
@@ -35,7 +50,13 @@ class FlowRehydrator:
     Args:
         run_store:        The persistent FlowRun store.
         scheduler:        The SchedulerEngine to register WAITs on.
-        resume_fn:        ``(run_id: str) → None`` — called when event fires.
+        resume_fn:        ``(run_id, payload=None) → None`` — called when the
+                          event fires. The event's payload is passed as the
+                          keyword ``payload`` when *resume_fn* has a parameter of
+                          that name (or ``**kwargs``). A ``(run_id)``-only
+                          function still works, but a payload sent to it is
+                          dropped with a warning. Pass e.g.
+                          ``lambda rid, payload=None: executor.resume(rid, d, payload)``.
     """
 
     def __init__(
@@ -47,6 +68,17 @@ class FlowRehydrator:
         self._store = run_store
         self._scheduler = scheduler
         self._resume_fn = resume_fn
+
+    def _resume(self, run_id: str, payload) -> None:
+        if _takes_payload_keyword(self._resume_fn):
+            self._resume_fn(run_id, payload=payload)
+            return
+        if payload is not None:
+            logger.warning(
+                "[FlowRehydrator] resume_fn takes only run_id; the payload for run=%s "
+                "was dropped. Accept (run_id, payload=None) to receive it.", run_id,
+            )
+        self._resume_fn(run_id)
 
     def rehydrate(self, run_ids: Optional[list[str]] = None) -> int:
         """Re-register waiting runs.
@@ -70,7 +102,7 @@ class FlowRehydrator:
                 continue
             try:
                 rid = run.id
-                register_wait(self._scheduler, run, lambda r=rid: self._resume_fn(r))
+                register_wait(self._scheduler, run, lambda payload=None, r=rid: self._resume(r, payload))
                 rehydrated += 1
                 logger.debug(
                     "[FlowRehydrator] re-registered run=%s event=%s correlation_id=%s",
