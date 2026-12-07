@@ -82,6 +82,13 @@ Compatibility rules, these changes to which nodes run make the next release a mi
   worker, run it with `await asyncio.to_thread(step)`, as the README now shows. Calling
   it from synchronous code is unchanged. Contributed by @PandaHUN777 (#11).
 
+### Removed
+
+- **#10: the `[persistence]` extra.** It installed `sqlalchemy`, which no module in
+  `nodus_flow` imports: there is no SQL store, only `InMemoryRunStore` and your own
+  `FlowRunStore`. `pip install "nodus-flow[persistence]"` now warns that the extra
+  doesn't exist and installs the package without it, so no install breaks.
+
 ### Added
 
 - **#8: the event that resumes a run can carry a payload.** Before, nothing passed
