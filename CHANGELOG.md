@@ -7,6 +7,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [0.3.0] — 2026-12-06
+
 **A definition or run that dropped branches now fails instead** (#4). A
 `FlowDefinition` with a node that has more than one unconditional outgoing edge raises
 `ValueError` when built, and a run with several enabled edges after a node fails
@@ -218,5 +222,6 @@ named fields, signatures and a storage option that the code does not have.*
   extra installs `sqlalchemy>=2.0.0`, which no module uses; the only store
   shipped is `InMemoryRunStore`.
 
+[0.3.0]: https://github.com/Masterplanner25/nodus-flow/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Masterplanner25/nodus-flow/releases/tag/v0.2.0
 [0.1.0]: https://pypi.org/project/nodus-workflow/0.1.0/

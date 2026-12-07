@@ -80,7 +80,7 @@ something nothing imports. Do not document a SQL store that does not exist.
 ## Version: two packages
 
 - `nodus-flow`: `pyproject.toml` (`version =`) only. No `__version__`, no test pins it.
-  README and `llms.txt` also state the current version in prose ("v0.2.0").
+  README and `llms.txt` also state the current version in prose (their status lines).
 - `nodus-workflow` shim: `packaging/nodus-workflow-shim/pyproject.toml`, and its
   `nodus-flow>=` floor.
 
